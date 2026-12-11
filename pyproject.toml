@@ -14,5 +14,17 @@ product = "LifeSaver BD"
 company = "LifeSaver BD"
 copyright = "LifeSaver BD"
 
+[tool.flet.android]
+manifest_application.queries = """
+<intent>
+    <action android:name="android.intent.action.DIAL" />
+    <data android:scheme="tel" />
+</intent>
+<intent>
+    <action android:name="android.intent.action.VIEW" />
+    <data android:scheme="https" />
+</intent>
+"""
+
 [tool.flet.android.permission]
 "android.permission.INTERNET" = true

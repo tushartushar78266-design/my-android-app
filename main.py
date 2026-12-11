@@ -27,6 +27,7 @@ def err_text(ex: Exception) -> str:
         return f"সার্ভার কোড {ex.response.status_code}: {ex.response.text[:150]}"
     return f"{type(ex).__name__}: {str(ex)[:150]}"
 
+
 _BN_DIGITS = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
 
 
@@ -130,13 +131,28 @@ def main(page: ft.Page):
             sb.open = True
             page.update()
 
-    async def open_url(url: str):
+    async def open_url(url: str, fallback_phone: str = ""):
         try:
             res = page.launch_url(url)
             if inspect.isawaitable(res):
                 await res
+            return
         except Exception:
-            show_snack("⚠️ লিঙ্কটি খোলা যায়নি", "#dc3545")
+            pass
+
+        if fallback_phone:
+            try:
+                clip = getattr(page, "set_clipboard", None)
+                if callable(clip):
+                    res = clip(fallback_phone)
+                    if inspect.isawaitable(res):
+                        await res
+                    show_snack(f"📋 নম্বর কপি হয়েছে: {fallback_phone}", "#fd7e14")
+                    return
+            except Exception:
+                pass
+
+        show_snack("⚠️ লিঙ্কটি খোলা যায়নি", "#dc3545")
 
     # ================= ট্যাব ১: রক্তদাতা খুঁজুন =================
     search_bg = ft.Dropdown(
@@ -179,7 +195,12 @@ def main(page: ft.Page):
                 [
                     ft.Row(
                         [
-                            ft.Text(f"👤 {r.get('name', '')}{' ✅' if r.get('is_verified') else ''}", size=18, weight="bold", color="white"),
+                            ft.Text(
+                                f"👤 {r.get('name', '')}{' ✅' if r.get('is_verified') else ''}",
+                                size=18,
+                                weight="bold",
+                                color="white",
+                            ),
                             ft.Container(
                                 content=ft.Text(r.get("blood_group", ""), weight="bold", color="white"),
                                 bgcolor="#ff4b4b",
@@ -201,13 +222,13 @@ def main(page: ft.Page):
                                 "📞 কল দিন",
                                 bgcolor="#28a745",
                                 color="white",
-                                on_click=lambda _, p=phone: page.run_task(open_url, f"tel:{p}"),
+                                on_click=lambda _, p=phone: page.run_task(open_url, f"tel:{p}", p),
                             ),
                             ft.Button(
                                 "💬 WhatsApp",
                                 bgcolor="#25D366",
                                 color="white",
-                                on_click=lambda _, wp=wa_phone: page.run_task(open_url, f"https://wa.me/{wp}"),
+                                on_click=lambda _, wp=wa_phone, p=phone: page.run_task(open_url, f"https://wa.me/{wp}", p),
                             ),
                         ],
                         spacing=10,
@@ -362,20 +383,38 @@ def main(page: ft.Page):
 
     # ================= ট্যাব ৩: জরুরি রক্তের অনুরোধ =================
     rq_name = ft.TextField(label="রোগীর নাম *", border_color="#ff4b4b")
-    rq_bg = ft.Dropdown(label="ব্লাড গ্রুপ *", options=[ft.dropdown.Option(b) for b in BLOOD_GROUPS],
-                        value="O+", border_color="#ff4b4b")
-    rq_units = ft.Dropdown(label="কত ব্যাগ *", options=[ft.dropdown.Option(str(i)) for i in range(1, 7)],
-                           value="1", border_color="#ff4b4b")
-    rq_dist = ft.Dropdown(label="জেলা *", options=[ft.dropdown.Option(d) for d in sorted(BD_BANGLADESH_DATA)],
-                          border_color="#ff4b4b")
+    rq_bg = ft.Dropdown(
+        label="ব্লাড গ্রুপ *",
+        options=[ft.dropdown.Option(b) for b in BLOOD_GROUPS],
+        value="O+",
+        border_color="#ff4b4b",
+    )
+    rq_units = ft.Dropdown(
+        label="কত ব্যাগ *",
+        options=[ft.dropdown.Option(str(i)) for i in range(1, 7)],
+        value="1",
+        border_color="#ff4b4b",
+    )
+    rq_dist = ft.Dropdown(
+        label="জেলা *",
+        options=[ft.dropdown.Option(d) for d in sorted(BD_BANGLADESH_DATA)],
+        border_color="#ff4b4b",
+    )
     rq_hosp = ft.TextField(label="হাসপাতালের নাম ও এলাকা *", border_color="#ff4b4b")
     rq_phone = ft.TextField(label="যোগাযোগের নম্বর *", keyboard_type=ft.KeyboardType.PHONE, border_color="#ff4b4b")
-    rq_urg = ft.Dropdown(label="জরুরি কতটা", options=[ft.dropdown.Option(u) for u in ["জরুরি", "সাধারণ"]],
-                         value="জরুরি", border_color="#ff4b4b")
+    rq_urg = ft.Dropdown(
+        label="জরুরি কতটা",
+        options=[ft.dropdown.Option(u) for u in ["জরুরি", "সাধারণ"]],
+        value="জরুরি",
+        border_color="#ff4b4b",
+    )
     rq_note = ft.TextField(label="অতিরিক্ত তথ্য (কখন লাগবে ইত্যাদি)", multiline=True, border_color="#ff4b4b")
     rq_btn = ft.Button("অনুরোধ পোস্ট করুন", width=400, height=45, bgcolor="#ff4b4b", color="white")
-    rq_form = ft.Column([rq_name, rq_bg, rq_units, rq_dist, rq_hosp, rq_phone, rq_urg, rq_note, rq_btn],
-                        spacing=12, visible=False)
+    rq_form = ft.Column(
+        [rq_name, rq_bg, rq_units, rq_dist, rq_hosp, rq_phone, rq_urg, rq_note, rq_btn],
+        spacing=12,
+        visible=False,
+    )
     rq_list = ft.Column(spacing=12)
 
     def toggle_form(e):
@@ -386,21 +425,38 @@ def main(page: ft.Page):
         phone = r.get("contact_phone", "")
         urgent = r.get("urgency") == "জরুরি"
         return ft.Container(
-            bgcolor="#1e1e1e", border_radius=8, padding=15,
+            bgcolor="#1e1e1e",
+            border_radius=8,
+            padding=15,
             border=ft.Border.only(left=ft.BorderSide(5, "#ffc107" if urgent else "#6c757d")),
-            content=ft.Column([
-                ft.Row([
-                    ft.Text(f"🆘 {r.get('patient_name', '')}", size=17, weight="bold", color="white"),
-                    ft.Container(content=ft.Text(f"{r.get('blood_group', '')} × {r.get('units', 1)}",
-                                                 weight="bold", color="white"),
-                                 bgcolor="#ff4b4b", padding=ft.Padding.symmetric(horizontal=8, vertical=2),
-                                 border_radius=5),
-                ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
-                ft.Text(f"🏥 {r.get('hospital', '')}, {r.get('district', '')}", color="#cccccc", size=14),
-                ft.Text(f"{'🔴 জরুরি' if urgent else '⚪ সাধারণ'}  {r.get('note') or ''}", color="#a0a0a0", size=13),
-                ft.Button("📞 কল দিন", bgcolor="#28a745", color="white",
-                          on_click=lambda _, p=phone: page.run_task(open_url, f"tel:{p}")),
-            ]),
+            content=ft.Column(
+                [
+                    ft.Row(
+                        [
+                            ft.Text(f"🆘 {r.get('patient_name', '')}", size=17, weight="bold", color="white"),
+                            ft.Container(
+                                content=ft.Text(
+                                    f"{r.get('blood_group', '')} × {r.get('units', 1)}",
+                                    weight="bold",
+                                    color="white",
+                                ),
+                                bgcolor="#ff4b4b",
+                                padding=ft.Padding.symmetric(horizontal=8, vertical=2),
+                                border_radius=5,
+                            ),
+                        ],
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                    ),
+                    ft.Text(f"🏥 {r.get('hospital', '')}, {r.get('district', '')}", color="#cccccc", size=14),
+                    ft.Text(f"{'🔴 জরুরি' if urgent else '⚪ সাধারণ'}  {r.get('note') or ''}", color="#a0a0a0", size=13),
+                    ft.Button(
+                        "📞 কল দিন",
+                        bgcolor="#28a745",
+                        color="white",
+                        on_click=lambda _, p=phone: page.run_task(open_url, f"tel:{p}", p),
+                    ),
+                ]
+            ),
         )
 
     async def load_requests():
@@ -413,7 +469,9 @@ def main(page: ft.Page):
             items = await fetch_requests()
         except Exception as ex:
             rq_list.controls.clear()
-            rq_list.controls.append(ft.Text(f"তালিকা আনা যায়নি।\n{err_text(ex)}", color="orange", size=14, selectable=True))
+            rq_list.controls.append(
+                ft.Text(f"তালিকা আনা যায়নি।\n{err_text(ex)}", color="orange", size=14, selectable=True)
+            )
             page.update()
             return
         rq_list.controls.clear()
@@ -425,19 +483,29 @@ def main(page: ft.Page):
 
     async def submit_request(e):
         phone = normalize_phone(rq_phone.value)
-        if len((rq_name.value or "").strip()) < 2 or not rq_dist.value or not (rq_hosp.value or "").strip() \
-                or not is_valid_phone(phone):
+        if (
+            len((rq_name.value or "").strip()) < 2
+            or not rq_dist.value
+            or not (rq_hosp.value or "").strip()
+            or not is_valid_phone(phone)
+        ):
             show_snack("⚠️ নাম, জেলা, হাসপাতাল ও সঠিক নম্বর দিন!", "#dc3545")
             return
         rq_btn.disabled = True
         page.update()
         try:
-            status = await insert_request({
-                "patient_name": rq_name.value.strip(), "blood_group": rq_bg.value,
-                "units": int(rq_units.value), "district": rq_dist.value,
-                "hospital": rq_hosp.value.strip(), "contact_phone": phone,
-                "urgency": rq_urg.value, "note": (rq_note.value or "").strip(),
-            })
+            status = await insert_request(
+                {
+                    "patient_name": rq_name.value.strip(),
+                    "blood_group": rq_bg.value,
+                    "units": int(rq_units.value),
+                    "district": rq_dist.value,
+                    "hospital": rq_hosp.value.strip(),
+                    "contact_phone": phone,
+                    "urgency": rq_urg.value,
+                    "note": (rq_note.value or "").strip(),
+                }
+            )
         except Exception as ex:
             status = err_text(ex)
         rq_btn.disabled = False
@@ -453,13 +521,17 @@ def main(page: ft.Page):
 
     rq_btn.on_click = submit_request
 
-    req_view = ft.Column([
-        ft.Text("🆘 জরুরি রক্তের অনুরোধ", size=20, weight="bold", color="#ff4b4b"),
-        ft.Button("➕ নতুন অনুরোধ দিন", on_click=toggle_form, bgcolor="#ff4b4b", color="white"),
-        rq_form,
-        ft.Divider(color="#333333"),
-        rq_list,
-    ], spacing=12, visible=False)
+    req_view = ft.Column(
+        [
+            ft.Text("🆘 জরুরি রক্তের অনুরোধ", size=20, weight="bold", color="#ff4b4b"),
+            ft.Button("➕ নতুন অনুরোধ দিন", on_click=toggle_form, bgcolor="#ff4b4b", color="white"),
+            rq_form,
+            ft.Divider(color="#333333"),
+            rq_list,
+        ],
+        spacing=12,
+        visible=False,
+    )
 
     # ================= নিচের নেভিগেশন বার =================
     def on_nav_change(e):
@@ -500,12 +572,19 @@ def main(page: ft.Page):
         if not config_ready():
             return
         try:
-            for n in await fetch_notices():
+            notices = await fetch_notices()
+            notice_box.controls.clear()
+            for n in notices:
                 notice_box.controls.append(
                     ft.Container(
-                        bgcolor="#3a2a00", border_radius=8, padding=10,
-                        content=ft.Text(f"📢 {n['title']}" + (f" — {n['body']}" if n.get("body") else ""),
-                                        color="#ffc107", size=13),
+                        bgcolor="#3a2a00",
+                        border_radius=8,
+                        padding=10,
+                        content=ft.Text(
+                            f"📢 {n['title']}" + (f" — {n['body']}" if n.get("body") else ""),
+                            color="#ffc107",
+                            size=13,
+                        ),
                     )
                 )
             page.update()

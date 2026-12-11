@@ -26,6 +26,11 @@ create or replace function public.is_admin() returns boolean
 language sql security definer stable set search_path = public
 as $$ select exists (select 1 from public.admins where user_id = auth.uid()) $$;
 
+grant usage on schema public to anon, authenticated;
+grant select, insert on table public.donors to anon, authenticated;
+grant select on table public.notices to anon, authenticated;
+grant usage, select on all sequences in schema public to anon, authenticated;
+
 alter table public.donors enable row level security;
 alter table public.notices enable row level security;
 drop policy if exists "public read" on public.donors;
@@ -60,6 +65,10 @@ create table if not exists public.blood_requests (
   status text not null default 'active' check (status in ('active','fulfilled','closed')),
   created_at timestamptz not null default now()
 );
+
+grant select, insert on table public.blood_requests to anon, authenticated;
+grant usage, select on all sequences in schema public to anon, authenticated;
+
 alter table public.blood_requests enable row level security;
 drop policy if exists "req read" on public.blood_requests;
 drop policy if exists "req insert" on public.blood_requests;
@@ -68,3 +77,5 @@ create policy "req read" on public.blood_requests for select to anon, authentica
   using (status = 'active' and created_at > now() - interval '14 days');
 create policy "req insert" on public.blood_requests for insert to anon, authenticated with check (status = 'active');
 create policy "req admin" on public.blood_requests for all to authenticated using (public.is_admin()) with check (public.is_admin());
+
+notify pgrst, 'reload schema';

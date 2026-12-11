@@ -14,3 +14,8 @@
 ## পিসিতে বানাতে চাইলে
     pip install flet
     flet build apk
+
+## অ্যাডমিন প্যানেল
+1. Supabase > Authentication > Users > Add user (আপনার ইমেইল+পাসওয়ার্ড)।
+2. SQL Editor এ চালান: `insert into public.admins select id from auth.users where email = 'আপনার@ইমেইল';`
+3. `admin.html` এ উপরের `URL_` ও `KEY` বসিয়ে ল্যাপটপের ব্রাউজারে খুলুন এবং লগইন করুন।

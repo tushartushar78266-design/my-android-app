@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="bn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LifeSaver BD Admin</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<style>
+:root{--bg:#121212;--card:#1e1e1e;--red:#ff4b4b;--tx:#eee;--mu:#999}
+*{box-sizing:border-box}body{margin:0;font:14px system-ui,sans-serif;background:var(--bg);color:var(--tx)}
+header{display:flex;justify-content:space-between;align-items:center;padding:12px 20px;background:var(--card);border-bottom:2px solid var(--red)}
+main{max-width:1100px;margin:auto;padding:16px}.card{background:var(--card);border-radius:8px;padding:14px;margin-bottom:16px}
+input,select,button{padding:8px 10px;border-radius:6px;border:1px solid #444;background:#2a2a2a;color:var(--tx);font:inherit}
+button{cursor:pointer;background:var(--red);border:0;color:#fff}button.g{background:#333}button.d{background:#8b1a1a}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.stat{background:#262626;border-radius:8px;padding:10px;text-align:center}.stat b{display:block;font-size:22px;color:var(--red)}
+.tw{overflow-x:auto}table{width:100%;border-collapse:collapse}th,td{padding:7px;border-bottom:1px solid #333;text-align:left;white-space:nowrap}
+.tag{padding:2px 6px;border-radius:4px;font-size:12px;background:#333}.ok{background:#1d5e2a}.bad{background:#7a1f1f}.hid{display:none}
+#msg{color:#ffc107;margin:6px 0}
+</style></head><body>
+<header><b>🩸 LifeSaver BD — Admin</b><span id="who"></span><button class="g hid" id="out">Logout</button></header>
+<main>
+<div id="login" class="card" style="max-width:360px;margin:60px auto">
+ <h3>Admin Login</h3><div class="row" style="flex-direction:column;align-items:stretch">
+ <input id="em" type="email" placeholder="Email"><input id="pw" type="password" placeholder="Password">
+ <button id="go">Login</button></div><div id="msg"></div></div>
+
+<div id="app" class="hid">
+ <div class="card"><div class="stats" id="stats"></div></div>
+
+ <div class="card"><h3>Notice (shown on app home)</h3>
+  <div class="row"><input id="nt" placeholder="Title" style="flex:1"><input id="nb" placeholder="Details (optional)" style="flex:2"><button id="addn">Publish</button></div>
+  <div id="notices" style="margin-top:8px"></div></div>
+
+ <div class="card"><h3>Blood requests</h3><div class="tw"><table><tbody id="rq"></tbody></table></div></div>
+
+ <div class="card"><h3>Donors</h3>
+  <div class="row"><input id="q" placeholder="Search name / phone / area" style="flex:1">
+   <select id="fb"><option value="">All groups</option></select><select id="fd"><option value="">All districts</option></select>
+   <select id="fs"><option value="">All status</option><option value="hidden">Hidden</option><option value="unverified">Unverified</option><option value="verified">Verified</option></select>
+   <button class="g" id="csv">Export CSV</button><button id="addd">+ Add donor</button></div>
+  <div id="cnt" style="color:var(--mu);margin:8px 0"></div>
+  <div class="tw"><table><thead><tr><th>Name</th><th>Group</th><th>District</th><th>Area</th><th>Phone</th><th>Status</th><th>Actions</th></tr></thead><tbody id="tb"></tbody></table></div>
+ </div>
+</div></main>
+<script>
+// ====== এখানে আপনার Supabase URL ও anon/publishable key বসান ======
+const URL_="https://clpigcgdlooxakgatmjl.supabase.co", KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNscGlnY2dkbG9veGFrZ2F0bWpsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY5ODk3MTksImV4cCI6MjExMjU2NTcxOX0.c6YgLatO243L3tr591z0ddgVUIXcJXZOBnCGrvxNri0";
+const sb=supabase.createClient(URL_,KEY);
+const BG=["A+","A-","B+","B-","AB+","AB-","O+","O-"];
+const $=id=>document.getElementById(id);let rows=[];
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+BG.forEach(b=>$("fb").add(new Option(b,b)));
+
+async function init(){
+ const {data:{session}}=await sb.auth.getSession(); session?enter(session):($("login").classList.remove("hid"));
+}
+$("go").onclick=async()=>{
+ const {data,error}=await sb.auth.signInWithPassword({email:$("em").value,password:$("pw").value});
+ if(error){$("msg").textContent=error.message;return}
+ const {data:ok}=await sb.rpc("is_admin"); if(!ok){await sb.auth.signOut();$("msg").textContent="This user is not an admin.";return}
+ enter(data.session)};
+$("out").onclick=async()=>{await sb.auth.signOut();location.reload()};
+async function enter(s){
+ const {data:ok}=await sb.rpc("is_admin"); if(!ok){await sb.auth.signOut();return location.reload()}
+ $("login").classList.add("hid");$("app").classList.remove("hid");$("out").classList.remove("hid");$("who").textContent=s.user.email;
+ await load();await loadNotices();await loadReq()}
+
+async function load(){
+ let all=[],from=0;
+ while(true){const {data,error}=await sb.from("donors").select("*").order("created_at",{ascending:false}).range(from,from+999);
+  if(error){alert(error.message);return} all=all.concat(data); if(data.length<1000)break; from+=1000}
+ rows=all;const ds=[...new Set(rows.map(r=>r.district))].sort();
+ $("fd").innerHTML='<option value="">All districts</option>'+ds.map(d=>`<option>${esc(d)}</option>`).join("");
+ stats();render()}
+function stats(){
+ const wk=Date.now()-7*864e5,c=BG.map(b=>`<div class="stat"><b>${rows.filter(r=>r.blood_group===b).length}</b>${b}</div>`).join("");
+ $("stats").innerHTML=`<div class="stat"><b>${rows.length}</b>Total donors</div>
+ <div class="stat"><b>${rows.filter(r=>new Date(r.created_at)>wk).length}</b>New (7 days)</div>
+ <div class="stat"><b>${rows.filter(r=>r.is_verified).length}</b>Verified</div>
+ <div class="stat"><b>${rows.filter(r=>r.is_hidden).length}</b>Hidden</div>`+c}
+function render(){
+ const q=$("q").value.toLowerCase(),b=$("fb").value,d=$("fd").value,s=$("fs").value;
+ const f=rows.filter(r=>(!b||r.blood_group===b)&&(!d||r.district===d)&&
+  (!s||(s==="hidden"?r.is_hidden:s==="verified"?r.is_verified:!r.is_verified))&&
+  (!q||[r.name,r.phone,r.area].join(" ").toLowerCase().includes(q)));
+ $("cnt").textContent=f.length+" shown";
+ $("tb").innerHTML=f.slice(0,300).map(r=>`<tr><td>${esc(r.name)}</td><td>${r.blood_group}</td><td>${esc(r.district)}</td><td>${esc(r.area)}</td><td>${r.phone}</td>
+ <td>${r.is_verified?'<span class="tag ok">verified</span> ':''}${r.is_hidden?'<span class="tag bad">hidden</span> ':''}${r.is_available?'':'<span class="tag">unavailable</span>'}</td>
+ <td class="row"><button class="g" onclick="tg(${r.id},'is_verified',${!r.is_verified})">${r.is_verified?'Unverify':'Verify'}</button>
+ <button class="g" onclick="tg(${r.id},'is_hidden',${!r.is_hidden})">${r.is_hidden?'Show':'Hide'}</button>
+ <button class="g" onclick="ed(${r.id})">Edit</button><button class="d" onclick="del(${r.id})">Delete</button></td></tr>`).join("")}
+["q","fb","fd","fs"].forEach(i=>$(i).oninput=render);
+
+async function tg(id,k,v){const {error}=await sb.from("donors").update({[k]:v}).eq("id",id);error?alert(error.message):(rows.find(r=>r.id===id)[k]=v,stats(),render())}
+async function del(id){if(!confirm("Delete this donor permanently?"))return;const {error}=await sb.from("donors").delete().eq("id",id);error?alert(error.message):(rows=rows.filter(r=>r.id!==id),stats(),render())}
+async function ed(id){const r=rows.find(x=>x.id===id);
+ const name=prompt("Name",r.name);if(name===null)return;const phone=prompt("Phone (01XXXXXXXXX)",r.phone);if(phone===null)return;
+ const area=prompt("Area",r.area||"");if(area===null)return;
+ const {error}=await sb.from("donors").update({name:name.trim(),phone:phone.trim(),area:area.trim()}).eq("id",id);error?alert(error.message):load()}
+$("addd").onclick=async()=>{
+ const name=prompt("Name");if(!name)return;const phone=prompt("Phone (01XXXXXXXXX)");if(!phone)return;
+ const blood_group=prompt("Blood group ("+BG.join(", ")+")");const district=prompt("District (Bangla, same as app)");const area=prompt("Area/Thana")||"";const gender=prompt("Gender: পুরুষ / নারী","পুরুষ");
+ const {error}=await sb.from("donors").insert({name,phone,blood_group,district,area,gender,is_verified:true});error?alert(error.message):load()};
+$("csv").onclick=()=>{const h=["name","gender","blood_group","district","area","phone","is_verified","is_hidden","created_at"];
+ const t=[h.join(",")].concat(rows.map(r=>h.map(k=>'"'+String(r[k]??"").replace(/"/g,'""')+'"').join(","))).join("\n");
+ const a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["\ufeff"+t],{type:"text/csv"}));a.download="donors.csv";a.click()};
+
+async function loadNotices(){const {data}=await sb.from("notices").select("*").order("created_at",{ascending:false});
+ $("notices").innerHTML=(data||[]).map(n=>`<div class="row" style="padding:4px 0"><span class="tag ${n.is_active?'ok':''}">${n.is_active?'live':'off'}</span><b>${esc(n.title)}</b><span style="color:var(--mu)">${esc(n.body)}</span>
+ <button class="g" onclick="nt(${n.id},${!n.is_active})">${n.is_active?'Turn off':'Turn on'}</button><button class="d" onclick="nd(${n.id})">Delete</button></div>`).join("")}
+$("addn").onclick=async()=>{if(!$("nt").value)return;const {error}=await sb.from("notices").insert({title:$("nt").value,body:$("nb").value});error?alert(error.message):($("nt").value=$("nb").value="",loadNotices())};
+async function nt(id,v){await sb.from("notices").update({is_active:v}).eq("id",id);loadNotices()}
+async function nd(id){await sb.from("notices").delete().eq("id",id);loadNotices()}
+async function loadReq(){const {data}=await sb.from("blood_requests").select("*").order("created_at",{ascending:false}).limit(100);
+ $("rq").innerHTML=(data||[]).map(r=>`<tr><td>${esc(r.patient_name)}</td><td>${r.blood_group} ×${r.units}</td><td>${esc(r.hospital)}, ${esc(r.district)}</td><td>${r.contact_phone}</td>
+ <td><span class="tag ${r.status==='active'?'ok':''}">${r.status}</span></td><td>${new Date(r.created_at).toLocaleString()}</td>
+ <td class="row"><button class="g" onclick="rs(${r.id},'fulfilled')">Fulfilled</button><button class="g" onclick="rs(${r.id},'closed')">Close</button><button class="d" onclick="rd(${r.id})">Delete</button></td></tr>`).join("")}
+async function rs(id,s){await sb.from("blood_requests").update({status:s}).eq("id",id);loadReq()}
+async function rd(id){if(confirm("Delete?")){await sb.from("blood_requests").delete().eq("id",id);loadReq()}}
+init();
+</script></body></html>

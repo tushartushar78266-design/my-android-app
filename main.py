@@ -16,11 +16,16 @@ SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJ
 BLOOD_GROUPS = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
 ALL_AREAS = "সব থানা/উপজেলা"
 TABLE_URL = f"{SUPABASE_URL}/rest/v1/donors"
-HEADERS = {
-    "apikey": SUPABASE_KEY,
-    "Authorization": f"Bearer {SUPABASE_KEY}",
-    "Content-Type": "application/json",
-}
+HEADERS = {"apikey": SUPABASE_KEY.strip(), "Content-Type": "application/json"}
+# পুরোনো JWT কী (eyJ...) হলেই শুধু Bearer পাঠাতে হয়; নতুন sb_publishable_ কী-তে পাঠালে ৪০১ আসে
+if SUPABASE_KEY.strip().startswith("eyJ"):
+    HEADERS["Authorization"] = f"Bearer {SUPABASE_KEY.strip()}"
+
+
+def err_text(ex: Exception) -> str:
+    if isinstance(ex, httpx.HTTPStatusError):
+        return f"সার্ভার কোড {ex.response.status_code}: {ex.response.text[:150]}"
+    return f"{type(ex).__name__}: {str(ex)[:150]}"
 
 _BN_DIGITS = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
 
@@ -46,10 +51,10 @@ def config_ready() -> bool:
 
 async def fetch_donors(blood_group: str, district: str, area: str | None):
     params = {
-        "select": "name,gender,blood_group,district,area,phone",
+        "select": "name,gender,blood_group,district,area,phone,is_verified,is_available",
         "blood_group": f"eq.{blood_group}",
         "district": f"eq.{district}",
-        "order": "created_at.desc",
+        "order": "is_verified.desc,created_at.desc",
         "limit": "100",
     }
     if area and area != ALL_AREAS:
@@ -69,7 +74,43 @@ async def insert_donor(data: dict) -> str:
         return "ok"
     if r.status_code == 409:
         return "duplicate"
-    return "error"
+    return f"সার্ভার কোড {r.status_code}: {r.text[:150]}"
+
+
+REQ_URL = f"{SUPABASE_URL}/rest/v1/blood_requests"
+
+
+async def fetch_requests():
+    params = {
+        "select": "patient_name,blood_group,units,district,hospital,contact_phone,urgency,note,created_at",
+        "status": "eq.active",
+        "order": "created_at.desc",
+        "limit": "50",
+    }
+    async with httpx.AsyncClient(timeout=15) as client:
+        r = await client.get(REQ_URL, headers=HEADERS, params=params)
+        r.raise_for_status()
+        return r.json()
+
+
+async def insert_request(data: dict) -> str:
+    headers = {**HEADERS, "Prefer": "return=minimal"}
+    async with httpx.AsyncClient(timeout=15) as client:
+        r = await client.post(REQ_URL, headers=headers, json=data)
+    if r.status_code in (200, 201, 204):
+        return "ok"
+    return f"সার্ভার কোড {r.status_code}: {r.text[:150]}"
+
+
+async def fetch_notices():
+    async with httpx.AsyncClient(timeout=10) as client:
+        r = await client.get(
+            f"{SUPABASE_URL}/rest/v1/notices",
+            headers=HEADERS,
+            params={"select": "title,body", "is_active": "eq.true", "order": "created_at.desc", "limit": "3"},
+        )
+        r.raise_for_status()
+        return r.json()
 
 
 def main(page: ft.Page):
@@ -138,7 +179,7 @@ def main(page: ft.Page):
                 [
                     ft.Row(
                         [
-                            ft.Text(f"👤 {r.get('name', '')}", size=18, weight="bold", color="white"),
+                            ft.Text(f"👤 {r.get('name', '')}{' ✅' if r.get('is_verified') else ''}", size=18, weight="bold", color="white"),
                             ft.Container(
                                 content=ft.Text(r.get("blood_group", ""), weight="bold", color="white"),
                                 bgcolor="#ff4b4b",
@@ -149,7 +190,8 @@ def main(page: ft.Page):
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                     ),
                     ft.Text(
-                        f"📍 {area}, {r.get('district', '')} | লিঙ্গ: {r.get('gender', '')}",
+                        f"📍 {area}, {r.get('district', '')} | লিঙ্গ: {r.get('gender', '')}"
+                        + ("" if r.get("is_available", True) else " | ⏳ এখন অনুপলব্ধ"),
                         color="#cccccc",
                         size=14,
                     ),
@@ -188,10 +230,10 @@ def main(page: ft.Page):
 
         try:
             rows = await fetch_donors(search_bg.value, search_dist.value, search_area.value)
-        except Exception:
+        except Exception as ex:
             results_column.controls.clear()
             results_column.controls.append(
-                ft.Text("ইন্টারনেট সংযোগ চেক করে আবার চেষ্টা করুন।", color="orange", size=16)
+                ft.Text(f"ডেটা আনা যায়নি।\n{err_text(ex)}", color="orange", size=14, selectable=True)
             )
             page.update()
             return
@@ -285,8 +327,8 @@ def main(page: ft.Page):
                     "phone": phone,
                 }
             )
-        except Exception:
-            status = "error"
+        except Exception as ex:
+            status = err_text(ex)
         reg_button.disabled = False
 
         if status == "ok":
@@ -297,7 +339,7 @@ def main(page: ft.Page):
         elif status == "duplicate":
             show_snack("ℹ️ এই নম্বর দিয়ে আগেই রেজিস্ট্রেশন করা আছে", "#fd7e14")
         else:
-            show_snack("⚠️ রেজিস্ট্রেশন হয়নি। ইন্টারনেট চেক করে আবার চেষ্টা করুন", "#dc3545")
+            show_snack(f"⚠️ রেজিস্ট্রেশন হয়নি। {status}", "#dc3545")
         page.update()
 
     reg_button.on_click = submit_registration
@@ -318,12 +360,116 @@ def main(page: ft.Page):
         visible=False,
     )
 
+    # ================= ট্যাব ৩: জরুরি রক্তের অনুরোধ =================
+    rq_name = ft.TextField(label="রোগীর নাম *", border_color="#ff4b4b")
+    rq_bg = ft.Dropdown(label="ব্লাড গ্রুপ *", options=[ft.dropdown.Option(b) for b in BLOOD_GROUPS],
+                        value="O+", border_color="#ff4b4b")
+    rq_units = ft.Dropdown(label="কত ব্যাগ *", options=[ft.dropdown.Option(str(i)) for i in range(1, 7)],
+                           value="1", border_color="#ff4b4b")
+    rq_dist = ft.Dropdown(label="জেলা *", options=[ft.dropdown.Option(d) for d in sorted(BD_BANGLADESH_DATA)],
+                          border_color="#ff4b4b")
+    rq_hosp = ft.TextField(label="হাসপাতালের নাম ও এলাকা *", border_color="#ff4b4b")
+    rq_phone = ft.TextField(label="যোগাযোগের নম্বর *", keyboard_type=ft.KeyboardType.PHONE, border_color="#ff4b4b")
+    rq_urg = ft.Dropdown(label="জরুরি কতটা", options=[ft.dropdown.Option(u) for u in ["জরুরি", "সাধারণ"]],
+                         value="জরুরি", border_color="#ff4b4b")
+    rq_note = ft.TextField(label="অতিরিক্ত তথ্য (কখন লাগবে ইত্যাদি)", multiline=True, border_color="#ff4b4b")
+    rq_btn = ft.Button("অনুরোধ পোস্ট করুন", width=400, height=45, bgcolor="#ff4b4b", color="white")
+    rq_form = ft.Column([rq_name, rq_bg, rq_units, rq_dist, rq_hosp, rq_phone, rq_urg, rq_note, rq_btn],
+                        spacing=12, visible=False)
+    rq_list = ft.Column(spacing=12)
+
+    def toggle_form(e):
+        rq_form.visible = not rq_form.visible
+        page.update()
+
+    def request_card(r: dict) -> ft.Container:
+        phone = r.get("contact_phone", "")
+        urgent = r.get("urgency") == "জরুরি"
+        return ft.Container(
+            bgcolor="#1e1e1e", border_radius=8, padding=15,
+            border=ft.Border.only(left=ft.BorderSide(5, "#ffc107" if urgent else "#6c757d")),
+            content=ft.Column([
+                ft.Row([
+                    ft.Text(f"🆘 {r.get('patient_name', '')}", size=17, weight="bold", color="white"),
+                    ft.Container(content=ft.Text(f"{r.get('blood_group', '')} × {r.get('units', 1)}",
+                                                 weight="bold", color="white"),
+                                 bgcolor="#ff4b4b", padding=ft.Padding.symmetric(horizontal=8, vertical=2),
+                                 border_radius=5),
+                ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+                ft.Text(f"🏥 {r.get('hospital', '')}, {r.get('district', '')}", color="#cccccc", size=14),
+                ft.Text(f"{'🔴 জরুরি' if urgent else '⚪ সাধারণ'}  {r.get('note') or ''}", color="#a0a0a0", size=13),
+                ft.Button("📞 কল দিন", bgcolor="#28a745", color="white",
+                          on_click=lambda _, p=phone: page.run_task(open_url, f"tel:{p}")),
+            ]),
+        )
+
+    async def load_requests():
+        if not config_ready():
+            return
+        rq_list.controls.clear()
+        rq_list.controls.append(ft.ProgressRing())
+        page.update()
+        try:
+            items = await fetch_requests()
+        except Exception as ex:
+            rq_list.controls.clear()
+            rq_list.controls.append(ft.Text(f"তালিকা আনা যায়নি।\n{err_text(ex)}", color="orange", size=14, selectable=True))
+            page.update()
+            return
+        rq_list.controls.clear()
+        if not items:
+            rq_list.controls.append(ft.Text("এখন কোনো চলমান অনুরোধ নেই।", color="#a0a0a0"))
+        else:
+            rq_list.controls.extend(request_card(i) for i in items)
+        page.update()
+
+    async def submit_request(e):
+        phone = normalize_phone(rq_phone.value)
+        if len((rq_name.value or "").strip()) < 2 or not rq_dist.value or not (rq_hosp.value or "").strip() \
+                or not is_valid_phone(phone):
+            show_snack("⚠️ নাম, জেলা, হাসপাতাল ও সঠিক নম্বর দিন!", "#dc3545")
+            return
+        rq_btn.disabled = True
+        page.update()
+        try:
+            status = await insert_request({
+                "patient_name": rq_name.value.strip(), "blood_group": rq_bg.value,
+                "units": int(rq_units.value), "district": rq_dist.value,
+                "hospital": rq_hosp.value.strip(), "contact_phone": phone,
+                "urgency": rq_urg.value, "note": (rq_note.value or "").strip(),
+            })
+        except Exception as ex:
+            status = err_text(ex)
+        rq_btn.disabled = False
+        if status == "ok":
+            for f in (rq_name, rq_hosp, rq_phone, rq_note):
+                f.value = ""
+            rq_form.visible = False
+            show_snack("✅ অনুরোধ পোস্ট হয়েছে")
+            await load_requests()
+        else:
+            show_snack(f"⚠️ পোস্ট হয়নি। {status}", "#dc3545")
+        page.update()
+
+    rq_btn.on_click = submit_request
+
+    req_view = ft.Column([
+        ft.Text("🆘 জরুরি রক্তের অনুরোধ", size=20, weight="bold", color="#ff4b4b"),
+        ft.Button("➕ নতুন অনুরোধ দিন", on_click=toggle_form, bgcolor="#ff4b4b", color="white"),
+        rq_form,
+        ft.Divider(color="#333333"),
+        rq_list,
+    ], spacing=12, visible=False)
+
     # ================= নিচের নেভিগেশন বার =================
     def on_nav_change(e):
         idx = e.control.selected_index
         search_view.visible = idx == 0
         reg_view.visible = idx == 1
+        req_view.visible = idx == 2
         page.update()
+        if idx == 2:
+            page.run_task(load_requests)
 
     page.navigation_bar = ft.NavigationBar(
         bgcolor="#1e1e1e",
@@ -332,6 +478,7 @@ def main(page: ft.Page):
         destinations=[
             ft.NavigationBarDestination(icon=ft.Icons.SEARCH, label="রক্তদাতা খুঁজুন"),
             ft.NavigationBarDestination(icon=ft.Icons.PERSON_ADD, label="রেজিস্ট্রেশন"),
+            ft.NavigationBarDestination(icon=ft.Icons.EMERGENCY, label="অনুরোধ"),
         ],
     )
 
@@ -347,7 +494,26 @@ def main(page: ft.Page):
         padding=ft.Padding.only(bottom=10),
     )
 
-    page.add(header, search_view, reg_view)
+    notice_box = ft.Column(spacing=6)
+
+    async def load_notices():
+        if not config_ready():
+            return
+        try:
+            for n in await fetch_notices():
+                notice_box.controls.append(
+                    ft.Container(
+                        bgcolor="#3a2a00", border_radius=8, padding=10,
+                        content=ft.Text(f"📢 {n['title']}" + (f" — {n['body']}" if n.get("body") else ""),
+                                        color="#ffc107", size=13),
+                    )
+                )
+            page.update()
+        except Exception:
+            pass
+
+    page.add(header, notice_box, search_view, reg_view, req_view)
+    page.run_task(load_notices)
 
 
 ft.run(main)

@@ -1,0 +1,18 @@
+[project]
+name = "lifesaver-bd"
+version = "1.0.0"
+description = "LifeSaver BD - রক্তদাতা খুঁজুন"
+requires-python = ">=3.10"
+dependencies = [
+  "flet>=0.80.0",
+  "httpx",
+]
+
+[tool.flet]
+org = "com.lifesaverbd"
+product = "LifeSaver BD"
+company = "LifeSaver BD"
+copyright = "LifeSaver BD"
+
+[tool.flet.android.permission]
+"android.permission.INTERNET" = true
